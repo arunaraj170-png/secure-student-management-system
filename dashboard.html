@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Dashboard</title>
+
+    <!-- AES -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+
+    <link href="https://fonts.googleapis.com/css2?family=Poppins&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Poppins';
+            margin: 0;
+            background: linear-gradient(135deg,#43cea2,#185a9d);
+            color: white;
+        }
+
+        .container {
+            width: 800px;
+            margin: 30px auto;
+            background: rgba(255,255,255,0.1);
+            padding: 20px;
+            border-radius: 15px;
+        }
+
+        h2 { text-align: center; }
+
+        input {
+            width: 100%;
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 8px;
+            border: none;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 10px;
+            background: linear-gradient(45deg,#ff512f,#dd2476);
+            border: none;
+            color: white;
+            border-radius: 10px;
+            cursor: pointer;
+        }
+
+        table {
+            width: 100%;
+            margin-top: 20px;
+            border-collapse: collapse;
+        }
+
+        td, th {
+            padding: 10px;
+            text-align: center;
+        }
+
+        tr {
+            background: rgba(255,255,255,0.1);
+        }
+
+        button {
+            padding: 5px 10px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        .unlock { background: green; color:white;}
+        .lock { background: orange; color:black;}
+        .delete { background: red; color:white;}
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h2>🔐 Secure Student Dashboard</h2>
+
+<input id="name" placeholder="Name">
+<input id="id" placeholder="ID">
+<input id="m1" placeholder="Maths">
+<input id="m2" placeholder="Science">
+<input id="m3" placeholder="English">
+<input type="password" id="pass" placeholder="Password">
+
+<button class="btn" onclick="addStudent()">Add Student</button>
+
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>ID</th>
+<th>M1</th>
+<th>M2</th>
+<th>M3</th>
+<th>Avg</th>
+<th>Action</th>
+</tr>
+</thead>
+
+<tbody id="table"></tbody>
+</table>
+
+</div>
+
+<script>
+let db;
+
+// INIT DB
+let request = indexedDB.open("StudentDB", 1);
+
+request.onupgradeneeded = function(e){
+    db = e.target.result;
+    db.createObjectStore("students",{autoIncrement:true});
+};
+
+request.onsuccess = function(e){
+    db = e.target.result;
+    display();
+};
+
+// ENCRYPT
+function encrypt(data, pass){
+    let key = CryptoJS.SHA256(pass).toString();
+    return CryptoJS.AES.encrypt(data, key).toString();
+}
+
+// DECRYPT
+function decrypt(data, pass){
+    let key = CryptoJS.SHA256(pass).toString();
+    let bytes = CryptoJS.AES.decrypt(data, key);
+    let result = bytes.toString(CryptoJS.enc.Utf8);
+    return result || null;
+}
+
+// ADD STUDENT
+function addStudent(){
+    let name = document.getElementById("name").value.trim();
+    let id = document.getElementById("id").value.trim();
+    let m1 = document.getElementById("m1").value.trim();
+    let m2 = document.getElementById("m2").value.trim();
+    let m3 = document.getElementById("m3").value.trim();
+    let pass = document.getElementById("pass").value.trim();
+
+    if(!name || !id || !m1 || !m2 || !m3 || !pass){
+        alert("Fill all fields");
+        return;
+    }
+
+    let avg = ((+m1 + +m2 + +m3) / 3).toFixed(2);
+
+    let data = {
+        m1: m1,
+        m2: m2,
+        m3: m3,
+        avg: avg
+    };
+
+    let encrypted = encrypt(JSON.stringify(data), pass);
+
+    let tx = db.transaction("students","readwrite");
+    let store = tx.objectStore("students");
+
+    store.add({ name, id, data: encrypted });
+
+    tx.oncomplete = function(){
+        clearInputs();
+        display();
+    };
+}
+
+// DISPLAY
+function display(){
+    let table = document.getElementById("table");
+    table.innerHTML = "";
+
+    let tx = db.transaction("students","readonly");
+    let store = tx.objectStore("students");
+
+    store.openCursor().onsuccess = function(e){
+        let cursor = e.target.result;
+
+        if(cursor){
+            let s = cursor.value;
+
+            table.innerHTML += `
+            <tr id="row-${cursor.key}">
+                <td>${s.name}</td>
+                <td>${s.id}</td>
+                <td>🔒</td>
+                <td>🔒</td>
+                <td>🔒</td>
+                <td>🔒</td>
+                <td>
+                    <button class="unlock" onclick="unlock(${cursor.key})">View</button>
+                    <button class="lock" onclick="display()">Lock</button>
+                    <button class="delete" onclick="deleteStudent(${cursor.key})">Delete</button>
+                </td>
+            </tr>
+            `;
+
+            cursor.continue();
+        }
+    };
+}
+
+// UNLOCK / VIEW
+function unlock(key){
+    let pass = prompt("Enter password");
+
+    let tx = db.transaction("students","readonly");
+    let store = tx.objectStore("students");
+
+    store.get(key).onsuccess = function(e){
+        let s = e.target.result;
+
+        let decrypted = decrypt(s.data, pass);
+
+        if(!decrypted){
+            alert("Wrong password!");
+            return;
+        }
+
+        let d = JSON.parse(decrypted);
+
+        document.getElementById("row-"+key).innerHTML = `
+        <td>${s.name}</td>
+        <td>${s.id}</td>
+        <td>${d.m1}</td>
+        <td>${d.m2}</td>
+        <td>${d.m3}</td>
+        <td>${d.avg}</td>
+        <td>
+            <button class="unlock" onclick="unlock(${key})">View</button>
+            <button class="lock" onclick="display()">Lock</button>
+            <button class="delete" onclick="deleteStudent(${key})">Delete</button>
+        </td>
+        `;
+    };
+}
+
+// DELETE
+function deleteStudent(key){
+    if(!confirm("Delete this record?")) return;
+
+    let tx = db.transaction("students","readwrite");
+    let store = tx.objectStore("students");
+
+    store.delete(key);
+
+    tx.oncomplete = display;
+}
+
+// CLEAR
+function clearInputs(){
+    document.getElementById("name").value="";
+    document.getElementById("id").value="";
+    document.getElementById("m1").value="";
+    document.getElementById("m2").value="";
+    document.getElementById("m3").value="";
+    document.getElementById("pass").value="";
+}
+</script>
+
+</body>
+</html>
